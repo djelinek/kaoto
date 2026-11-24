@@ -45,8 +45,7 @@ export interface CamelLspSettings {
  * in a Maven project, `kaoto.lsp.extraComponents` and `kaoto.localKameletDirectories`
  */
 export async function readCamelLspSettings(catalogService: KaotoCatalogService): Promise<CamelLspSettings> {
-	// the canvas of a Maven project uses the default catalog, not the selected one
-	const catalog = (await isMavenWindow()) ? catalogService.getDefaultIntegrationCatalog() : catalogService.resolveSelectedIntegrationCatalog();
+	const catalog = resolveCanvasIntegrationCatalog(catalogService, await isMavenWindow());
 	const configuration = vscode.workspace.getConfiguration();
 	const extraComponents = configuration.get<unknown[] | null>(KAOTO_LSP_EXTRA_COMPONENTS_SETTING_ID);
 	const localKameletDirectories = toLocalKameletDirectories(
@@ -57,9 +56,19 @@ export async function readCamelLspSettings(catalogService: KaotoCatalogService):
 }
 
 /**
+ * @param mavenWindow whether every folder of the window is a Maven project, as {@link isMavenWindow} tells
+ * @returns the integration catalog of the canvas, for all the files of the window: the default one in a Maven project, the
+ * selected one or the default one elsewhere
+ */
+export function resolveCanvasIntegrationCatalog(catalogService: KaotoCatalogService, mavenWindow: boolean): CatalogLibraryEntry | undefined {
+	// the canvas of a Maven project uses the default catalog, not the selected one
+	return mavenWindow ? catalogService.getDefaultIntegrationCatalog() : catalogService.resolveSelectedIntegrationCatalog();
+}
+
+/**
  * @returns whether every folder of the window is a Maven project, since one server serves the window
  */
-async function isMavenWindow(): Promise<boolean> {
+export async function isMavenWindow(): Promise<boolean> {
 	const folders = vscode.workspace.workspaceFolders ?? [];
 	const mavenFolders = await Promise.all(folders.map((folder) => KaotoCatalogService.isMavenProject(folder.uri)));
 	return folders.length > 0 && mavenFolders.every(Boolean);

@@ -19,7 +19,13 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { CatalogLibraryEntry } from '@kaoto/camel-catalog/types';
 import { KAOTO_LOCAL_KAMELET_DIRECTORIES_SETTING_ID, KAOTO_LSP_EXTRA_COMPONENTS_SETTING_ID } from '../../constants';
-import { readCamelLspSettings, toCamelLspRuntimeProvider, toCamelLspSettings, toLocalKameletDirectories } from '../../lsp/CamelLspSettings';
+import {
+	readCamelLspSettings,
+	resolveCanvasIntegrationCatalog,
+	toCamelLspRuntimeProvider,
+	toCamelLspSettings,
+	toLocalKameletDirectories,
+} from '../../lsp/CamelLspSettings';
 import { KaotoCatalogService } from '../../services/KaotoCatalogService';
 import { resolvePaths } from '../../utils/Path';
 import { initializeKaotoCatalogService, preserveKaotoCatalogServiceInstance } from '../utils/TestSetup';
@@ -314,6 +320,21 @@ suite('CamelLspSettings', () => {
 				// the server keeps the first Kamelet of a name: one of the first folder wins over the one that the canvas reads
 				expect(server.indexOf(path.join(folders[0].uri.fsPath, 'kamelets'))).to.be.below(server.indexOf(path.join(folders[1].uri.fsPath, 'kamelets')));
 			});
+		});
+	});
+
+	suite('resolveCanvasIntegrationCatalog', () => {
+		const catalogService = {
+			resolveSelectedIntegrationCatalog: () => quarkusCatalog,
+			getDefaultIntegrationCatalog: () => mainCatalog,
+		} as unknown as KaotoCatalogService;
+
+		test('resolves the selected catalog outside a Maven project', () => {
+			expect(resolveCanvasIntegrationCatalog(catalogService, false)).to.equal(quarkusCatalog);
+		});
+
+		test('resolves the default catalog in a Maven project, as the canvas does', () => {
+			expect(resolveCanvasIntegrationCatalog(catalogService, true)).to.equal(mainCatalog);
 		});
 	});
 
