@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { parseDocument } from 'yaml';
 import { CatalogDefinition, CatalogLibrary, StarterTemplateId } from '@kaoto/camel-catalog/types';
 import { BUNDLED_CATALOG_PATH } from '../constants';
+import { readJson, readText } from '../utils/Vscode';
 
 /**
  * Stands in for a generated number in the starter templates, for example `route-__KAOTO_ID__`.
@@ -128,19 +129,6 @@ function withName(template: string, field: readonly string[], name: string): str
 	const document = parseDocument(template);
 	document.setIn(field, name);
 	return document.toString({ lineWidth: 0 });
-}
-
-async function readText(uri: vscode.Uri, what: string): Promise<string> {
-	try {
-		return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
-	} catch (error) {
-		const reason = error instanceof Error ? error.message : String(error);
-		throw new Error(`Cannot read ${what} (${uri.toString(true)}): ${reason}`, { cause: error });
-	}
-}
-
-async function readJson<T>(uri: vscode.Uri, what: string): Promise<T> {
-	return JSON.parse(await readText(uri, what)) as T;
 }
 
 /**

@@ -47,3 +47,26 @@ export async function safeGlobalStateUpdate(context: ExtensionContext, key: stri
 		KaotoOutputChannel.logWarning(`Unable to update global state for key '${key}': ${String(err)}`);
 	}
 }
+
+/**
+ * Reads a file through the file system of VS Code.
+ *
+ * @param what names the file in the error, such as `the catalog index`
+ * @returns the text of the file
+ * @throws an error that names the file and the reason when it cannot be read
+ */
+export async function readText(uri: vscode.Uri, what: string): Promise<string> {
+	try {
+		return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new Error(`Cannot read ${what} (${uri.toString(true)}): ${reason}`, { cause: error });
+	}
+}
+
+/**
+ * Reads a JSON file through the file system of VS Code, as {@link readText} does.
+ */
+export async function readJson<T>(uri: vscode.Uri, what: string): Promise<T> {
+	return JSON.parse(await readText(uri, what)) as T;
+}
