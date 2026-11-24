@@ -15,6 +15,7 @@
  */
 import * as vscode from 'vscode';
 import {
+	BUNDLED_CATALOG_PATH,
 	KAOTO_CATALOG_URL_SETTING_ID,
 	KAOTO_LOCAL_KAMELET_DIRECTORIES_SETTING_ID,
 	KAOTO_LSP_ENABLED_SETTING_ID,
@@ -23,7 +24,7 @@ import {
 	KAOTO_RUNTIME_CATALOG_NAME_SETTING_ID,
 } from '../../constants';
 import { CamelLanguageServerManager } from '../../lsp/CamelLanguageServerManager';
-import { hasOpenCamelLspDocument, isCamelLspDocument, isCamelLspTabActive } from '../../lsp/CamelLspDocumentFilter';
+import { hasOpenCamelLspDocument, isCamelLspDocument, isCamelLspTabActive, isCamelLspYamlRoute } from '../../lsp/CamelLspDocumentFilter';
 import { readCamelLspSettings } from '../../lsp/CamelLspSettings';
 import { CamelLspYamlSchemaContributor } from '../../lsp/CamelLspYamlSchemaContributor';
 import { KaotoCatalogService } from '../../services/KaotoCatalogService';
@@ -35,8 +36,8 @@ export class LanguageServerRegistrar implements IRegistrar {
 	static readonly IDLE_STOP_DELAY_MS = 60_000;
 
 	private lspManager: CamelLanguageServerManager | undefined;
-	/** Keeps the Camel YAML DSL schema of the YAML extension off the Camel routes while the server is enabled. */
-	private readonly yamlSchemaContributor = new CamelLspYamlSchemaContributor(() => LanguageServerRegistrar.isEnabled());
+	/** Gives the YAML extension the schema of the Camel routes in YAML, whether the server is enabled or not. */
+	private yamlSchemaContributor: CamelLspYamlSchemaContributor | undefined;
 	private camelDocumentListeners: vscode.Disposable | undefined;
 	private idleStopTimer: NodeJS.Timeout | undefined;
 	/** Whether the server is to run, for the open files or until the idle stop: a start that waited for a stop checks it. */
@@ -52,6 +53,11 @@ export class LanguageServerRegistrar implements IRegistrar {
 
 	register(): void {
 		this.lspManager = new CamelLanguageServerManager(this.context, () => readCamelLspSettings(this.catalogService));
+		this.yamlSchemaContributor = new CamelLspYamlSchemaContributor(
+			() => LanguageServerRegistrar.isEnabled(),
+			this.catalogService,
+			vscode.Uri.joinPath(this.context.extensionUri, BUNDLED_CATALOG_PATH),
+		);
 
 		// Register the settings listener unconditionally — this must happen before the
 		// early return below so that re-enabling at runtime also works when the LSP was disabled
@@ -60,8 +66,12 @@ export class LanguageServerRegistrar implements IRegistrar {
 			this.lspManager.onDidRequestRetry(() => this.retryStart()),
 			// the catalogs of a new kaoto.catalog.url can change what the selected catalog is
 			this.catalogService.onDidReloadCatalogs(() => this.lspManager?.updateSettings()),
-			// the folders give the directories of ${workspaceFolder} in kaoto.localKameletDirectories, and whether the window is a Maven project
-			vscode.workspace.onDidChangeWorkspaceFolders(() => this.lspManager?.updateSettings()),
+			// the folders give the directories of ${workspaceFolder} in kaoto.localKameletDirectories, and whether the window is a
+			// Maven project, whose canvas, server and schema of the YAML extension use the default catalog
+			vscode.workspace.onDidChangeWorkspaceFolders(() => {
+				void this.yamlSchemaContributor?.updateMavenWindow();
+				return this.lspManager?.updateSettings();
+			}),
 			vscode.workspace.onDidChangeConfiguration(async (event) => {
 				if (event.affectsConfiguration(KAOTO_LSP_ENABLED_SETTING_ID)) {
 					if (LanguageServerRegistrar.isEnabled()) {
@@ -93,6 +103,18 @@ export class LanguageServerRegistrar implements IRegistrar {
 			}),
 		);
 
+		// the YAML extension gets the schema of the Camel routes in YAML whether the server is enabled or not: the schema follows the setting
+		this.context.subscriptions.push(
+			vscode.workspace.onDidOpenTextDocument((document) => {
+				if (isCamelLspYamlRoute(document)) {
+					this.yamlSchemaContributor?.registerForOpenRoutes();
+				}
+			}),
+			// the YAML extension, installed or enabled while a Camel route is open, checks that route too
+			vscode.extensions.onDidChange(() => this.yamlSchemaContributor?.registerForOpenRoutes()),
+		);
+		this.yamlSchemaContributor.registerForOpenRoutes();
+
 		if (!LanguageServerRegistrar.isEnabled()) {
 			KaotoOutputChannel.logInfo('Camel Language Server is disabled via kaoto.lsp.enabled setting.');
 			return;
@@ -104,8 +126,7 @@ export class LanguageServerRegistrar implements IRegistrar {
 	/**
 	 * Runs the LSP while a Camel or application properties file is open, so that windows without such files don't download
 	 * or run the server: it starts when the first one is opened, and stops some time after the last one is closed.
-	 * Its status bar item shows only while the active tab is such a file. The first Camel route in YAML that is open also
-	 * gives the YAML extension the schema that keeps its Camel YAML DSL schema off the routes.
+	 * Its status bar item shows only while the active tab is such a file.
 	 */
 	private startWhileCamelFilesAreOpen(): void {
 		this.camelDocumentListeners ??= vscode.Disposable.from(
@@ -113,7 +134,6 @@ export class LanguageServerRegistrar implements IRegistrar {
 				// a document can open after its tab is active
 				this.updateStatusBarVisibility();
 				if (isCamelLspDocument(document)) {
-					this.yamlSchemaContributor.registerForOpenRoutes();
 					this.startForOpenCamelFiles();
 				}
 			}),
@@ -124,12 +144,9 @@ export class LanguageServerRegistrar implements IRegistrar {
 			}),
 			vscode.window.tabGroups.onDidChangeTabs(() => this.updateStatusBarVisibility()),
 			vscode.window.tabGroups.onDidChangeTabGroups(() => this.updateStatusBarVisibility()),
-			// the YAML extension, installed or enabled while a Camel route is open, checks that route too
-			vscode.extensions.onDidChange(() => this.yamlSchemaContributor.registerForOpenRoutes()),
 		);
 		// the tab that is active now, also when the server is enabled later than the window opened
 		this.updateStatusBarVisibility();
-		this.yamlSchemaContributor.registerForOpenRoutes();
 
 		if (hasOpenCamelLspDocument()) {
 			this.startForOpenCamelFiles();

@@ -70,6 +70,8 @@ suite('LanguageServerRegistrar', () => {
 		context = {
 			subscriptions: [],
 			globalStorageUri: vscode.Uri.file(os.tmpdir()),
+			// without a bundled catalog: the YAML extension then gets no Camel YAML DSL schema from Kaoto
+			extensionUri: vscode.Uri.file(os.tmpdir()),
 			extension: { packageJSON: { camelLanguageServer: { version: '1.2.3', sha256: '0'.repeat(64) } } },
 		} as unknown as vscode.ExtensionContext;
 		const catalogService = {
@@ -636,6 +638,12 @@ suite('LanguageServerRegistrar', () => {
 			let extensionListeners: (() => void)[];
 
 			const changeExtensions = () => extensionListeners.forEach((listener) => listener());
+			/** Waits until the YAML extension has the schema: Kaoto reads its catalog first. */
+			const registered = async () => {
+				for (let waited = 0; contributors.length === 0 && waited < 5_000; waited += 5) {
+					await sleep(5);
+				}
+			};
 
 			setup(() => {
 				yamlExtensionInstalled = true;
@@ -673,7 +681,7 @@ suite('LanguageServerRegistrar', () => {
 
 				open(route);
 				open(otherRoute);
-				await settle();
+				await registered();
 
 				expect(activations).to.equal(1);
 				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
@@ -682,7 +690,7 @@ suite('LanguageServerRegistrar', () => {
 			test('gives the schema to the YAML extension for a Camel route that is already open', async () => {
 				openDocuments = [route];
 				register();
-				await settle();
+				await registered();
 
 				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
 			});
@@ -695,25 +703,40 @@ suite('LanguageServerRegistrar', () => {
 
 				yamlExtensionInstalled = true;
 				changeExtensions();
-				await settle();
+				await registered();
 
 				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
 			});
 
-			test('starts no YAML extension while the server is disabled, and gives it the schema once it is enabled', async () => {
+			test('gives the schema to the YAML extension while the server is disabled too, without starting the server', async () => {
+				enabled = false;
+				register();
+				open(kamelet);
+				await settle();
+				expect(activations, 'no route open').to.equal(0);
+
+				open(route);
+				open(otherRoute);
+				await registered();
+
+				expect(activations).to.equal(1);
+				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
+				expect(starts, 'server starts').to.equal(0);
+			});
+
+			test('gives the schema to the YAML extension once, when the server is enabled later', async () => {
 				enabled = false;
 				openDocuments = [route];
 				register();
-				open(otherRoute);
-				changeExtensions();
-				await settle();
-				expect(activations, 'disabled').to.equal(0);
+				await registered();
 
 				enabled = true;
 				await changeConfiguration(changeOf(KAOTO_LSP_ENABLED_SETTING_ID));
 				await settle();
 
+				expect(activations).to.equal(1);
 				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
+				expect(starts, 'server starts').to.equal(1);
 			});
 		});
 	});
