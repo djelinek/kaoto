@@ -28,6 +28,7 @@ import {
 import { KaotoOutputChannel } from '../../../extension/KaotoOutputChannel';
 import { LanguageServerRegistrar } from '../../../extension/registrars/LanguageServerRegistrar';
 import { CamelLanguageServerManager } from '../../../lsp/CamelLanguageServerManager';
+import { CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR, YAML_EXTENSION_ID } from '../../../lsp/CamelLspYamlSchemaContributor';
 import { KaotoCatalogService } from '../../../services/KaotoCatalogService';
 
 suite('LanguageServerRegistrar', () => {
@@ -623,6 +624,97 @@ suite('LanguageServerRegistrar', () => {
 			open(route);
 
 			expect(statusBarVisible).to.be.true;
+		});
+
+		suite('schema of the YAML extension', () => {
+			const originalGetExtension = vscode.extensions.getExtension;
+			const originalOnDidChange = Object.getOwnPropertyDescriptor(vscode.extensions, 'onDidChange');
+			const kamelet = documentOf('/project/source.kamelet.yaml');
+			let yamlExtensionInstalled: boolean;
+			let activations: number;
+			let contributors: string[];
+			let extensionListeners: (() => void)[];
+
+			const changeExtensions = () => extensionListeners.forEach((listener) => listener());
+
+			setup(() => {
+				yamlExtensionInstalled = true;
+				activations = 0;
+				contributors = [];
+				extensionListeners = [];
+				const yamlExtension = {
+					activate: () => {
+						activations++;
+						return Promise.resolve({
+							registerContributor: (schema: string) => {
+								contributors.push(schema);
+								return true;
+							},
+						});
+					},
+				};
+				Object.defineProperty(vscode.extensions, 'getExtension', {
+					value: (id: string) => (id === YAML_EXTENSION_ID ? (yamlExtensionInstalled ? yamlExtension : undefined) : originalGetExtension(id)),
+					configurable: true,
+				});
+				Object.defineProperty(vscode.extensions, 'onDidChange', { value: listenTo(extensionListeners), configurable: true });
+			});
+
+			teardown(() => {
+				Object.defineProperty(vscode.extensions, 'getExtension', { value: originalGetExtension, configurable: true });
+				Object.defineProperty(vscode.extensions, 'onDidChange', originalOnDidChange!);
+			});
+
+			test('gives the schema to the YAML extension when the first Camel route in YAML opens', async () => {
+				register();
+				open(kamelet);
+				await settle();
+				expect(activations, 'no route open').to.equal(0);
+
+				open(route);
+				open(otherRoute);
+				await settle();
+
+				expect(activations).to.equal(1);
+				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
+			});
+
+			test('gives the schema to the YAML extension for a Camel route that is already open', async () => {
+				openDocuments = [route];
+				register();
+				await settle();
+
+				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
+			});
+
+			test('gives the schema to the YAML extension installed while a Camel route is open', async () => {
+				yamlExtensionInstalled = false;
+				openDocuments = [route];
+				register();
+				await settle();
+
+				yamlExtensionInstalled = true;
+				changeExtensions();
+				await settle();
+
+				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
+			});
+
+			test('starts no YAML extension while the server is disabled, and gives it the schema once it is enabled', async () => {
+				enabled = false;
+				openDocuments = [route];
+				register();
+				open(otherRoute);
+				changeExtensions();
+				await settle();
+				expect(activations, 'disabled').to.equal(0);
+
+				enabled = true;
+				await changeConfiguration(changeOf(KAOTO_LSP_ENABLED_SETTING_ID));
+				await settle();
+
+				expect(contributors).to.deep.equal([CAMEL_LSP_YAML_SCHEMA_CONTRIBUTOR]);
+			});
 		});
 	});
 });

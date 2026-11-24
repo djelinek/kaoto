@@ -25,6 +25,7 @@ import {
 import { CamelLanguageServerManager } from '../../lsp/CamelLanguageServerManager';
 import { hasOpenCamelLspDocument, isCamelLspDocument, isCamelLspTabActive } from '../../lsp/CamelLspDocumentFilter';
 import { readCamelLspSettings } from '../../lsp/CamelLspSettings';
+import { CamelLspYamlSchemaContributor } from '../../lsp/CamelLspYamlSchemaContributor';
 import { KaotoCatalogService } from '../../services/KaotoCatalogService';
 import { KaotoOutputChannel } from '../KaotoOutputChannel';
 import { IRegistrar } from './IRegistrar';
@@ -34,6 +35,8 @@ export class LanguageServerRegistrar implements IRegistrar {
 	static readonly IDLE_STOP_DELAY_MS = 60_000;
 
 	private lspManager: CamelLanguageServerManager | undefined;
+	/** Keeps the Camel YAML DSL schema of the YAML extension off the Camel routes while the server is enabled. */
+	private readonly yamlSchemaContributor = new CamelLspYamlSchemaContributor(() => LanguageServerRegistrar.isEnabled());
 	private camelDocumentListeners: vscode.Disposable | undefined;
 	private idleStopTimer: NodeJS.Timeout | undefined;
 	/** Whether the server is to run, for the open files or until the idle stop: a start that waited for a stop checks it. */
@@ -101,7 +104,8 @@ export class LanguageServerRegistrar implements IRegistrar {
 	/**
 	 * Runs the LSP while a Camel or application properties file is open, so that windows without such files don't download
 	 * or run the server: it starts when the first one is opened, and stops some time after the last one is closed.
-	 * Its status bar item shows only while the active tab is such a file.
+	 * Its status bar item shows only while the active tab is such a file. The first Camel route in YAML that is open also
+	 * gives the YAML extension the schema that keeps its Camel YAML DSL schema off the routes.
 	 */
 	private startWhileCamelFilesAreOpen(): void {
 		this.camelDocumentListeners ??= vscode.Disposable.from(
@@ -109,6 +113,7 @@ export class LanguageServerRegistrar implements IRegistrar {
 				// a document can open after its tab is active
 				this.updateStatusBarVisibility();
 				if (isCamelLspDocument(document)) {
+					this.yamlSchemaContributor.registerForOpenRoutes();
 					this.startForOpenCamelFiles();
 				}
 			}),
@@ -119,9 +124,12 @@ export class LanguageServerRegistrar implements IRegistrar {
 			}),
 			vscode.window.tabGroups.onDidChangeTabs(() => this.updateStatusBarVisibility()),
 			vscode.window.tabGroups.onDidChangeTabGroups(() => this.updateStatusBarVisibility()),
+			// the YAML extension, installed or enabled while a Camel route is open, checks that route too
+			vscode.extensions.onDidChange(() => this.yamlSchemaContributor.registerForOpenRoutes()),
 		);
 		// the tab that is active now, also when the server is enabled later than the window opened
 		this.updateStatusBarVisibility();
+		this.yamlSchemaContributor.registerForOpenRoutes();
 
 		if (hasOpenCamelLspDocument()) {
 			this.startForOpenCamelFiles();
