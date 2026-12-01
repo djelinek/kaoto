@@ -68,10 +68,47 @@ describe('Integrations View', function () {
 		expect(exportButton).to.not.be.undefined;
 	});
 
+	/**
+	 * Creating the project deletes what the chosen folder holds, so the export asks first when the folder is not empty.
+	 * A hidden window shows no dialogs, so this runs only in a visible one.
+	 */
+	describe(`Click 'Export' button for a folder that holds files`, function () {
+		const OUTPUT_DIR_WITH_FILES: string = join(WORKSPACE_FOLDER, 'export-into-folder-with-files');
+		const EXISTING_FILE: string = join(OUTPUT_DIR_WITH_FILES, 'existing.txt');
+
+		before(async function () {
+			if (VSBrowser.instance.isHiddenWindow) {
+				this.skip();
+			}
+			fs.mkdirSync(OUTPUT_DIR_WITH_FILES, { recursive: true });
+			fs.writeFileSync(EXISTING_FILE, 'must stay');
+			const exportButton = await getItemExportButton('routes', 'Export: Folder');
+			await exportButton?.click();
+		});
+
+		after(async function () {
+			await fs.promises.rm(OUTPUT_DIR_WITH_FILES, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 });
+		});
+
+		it('asks before deleting the files and keeps them on Cancel', async function () {
+			await answerExportQuestions(OUTPUT_DIR_WITH_FILES);
+
+			// A ModalDialog looks its element up only when it is built, so wait for the dialog to render first.
+			await driver.wait(until.elementLocated(By.className('monaco-dialog-box')), 10_000, 'Modal Dialog was not rendered');
+			const dialog = new ModalDialog();
+			await driver.wait(async () => await dialog.isDisplayed(), 10_000, 'Modal Dialog was not displayed properly!');
+			expect(await dialog.getMessage()).to.include('WILL BE DELETED');
+			await dialog.pushButton('Cancel');
+			await driver.wait(until.stalenessOf(dialog), 2_500, 'Dialog did not disappear');
+
+			expect(fs.readFileSync(EXISTING_FILE, 'utf8')).to.equal('must stay');
+			expect(fs.existsSync(join(OUTPUT_DIR_WITH_FILES, 'pom.xml')), 'Cancel must not create the project').to.be.false;
+		});
+	});
+
 	describe(`Click 'Export' button`, function () {
 		const PROJECT_OUTPUT_DIR: string = join(WORKSPACE_FOLDER, 'quarkus-export-example');
 
-		let input: InputBox;
 		let exportButton: ViewItemAction | undefined;
 		let originalWindowHandle: string;
 		let originalWindowHandles: string[];
@@ -106,41 +143,8 @@ describe('Integrations View', function () {
 
 		// prettier-ignore
 		it(`Create a new Quarkus project`, async function () { // NOSONAR - multi-step UI wizard flow; each await throws on failure, and waitUntilNewCamelProjectHasCrucialFiles() asserts project structure via driver.wait
-			// runtime selection
-			input = await InputBox.create(30_000);
-			await input.setText('quarkus');
-			await input.confirm();
-
-			// GAV selection
-			input = await InputBox.create(30_000);
-			await input.confirm();
-
-			// specify new project output dir
-			input = await InputBox.create(30_000);
-			await input.setText(PROJECT_OUTPUT_DIR);
-			await input.confirm();
-
-			const nextButton = await input.findElement(By.className('monaco-button'));
-			if (nextButton && (await nextButton.getText()) === 'Select') {
-				/**
-				 * when the provided path is not exactly formatted to the OS specificities, there is first a `Select` button and then a `Confirm`
-				 * see also see https://github.com/redhat-developer/vscode-extension-tester/issues/1778
-				 */
-				await input.confirm();
-			}
-
-			// A ModalDialog looks its element up only when it is built, so wait for the dialog to render first.
-			await driver.wait(until.elementLocated(By.className('monaco-dialog-box')), 10_000, 'Modal Dialog was not rendered');
-			const dialog = new ModalDialog();
-			await driver.wait(
-				async function () {
-					return await dialog.isDisplayed();
-				},
-				10_000,
-				'Modal Dialog was not displayed properly!',
-			);
-			await dialog.pushButton('Continue');
-			await dialog.getDriver().wait(until.stalenessOf(dialog), 2_500, 'Dialog did not disappeared');
+			// The output folder is empty, so the export creates the project without asking first.
+			await answerExportQuestions(PROJECT_OUTPUT_DIR);
 
 			await waitUntilNewCamelProjectHasCrucialFiles();
 			await driver.wait(
@@ -191,6 +195,32 @@ describe('Integrations View', function () {
 			);
 		}
 	});
+
+	/** Answer the questions of the Export command: the Quarkus runtime, the default GAV and the output folder. */
+	async function answerExportQuestions(outputFolder: string): Promise<void> {
+		// runtime selection
+		let input = await InputBox.create(30_000);
+		await input.setText('quarkus');
+		await input.confirm();
+
+		// GAV selection
+		input = await InputBox.create(30_000);
+		await input.confirm();
+
+		// specify new project output dir
+		input = await InputBox.create(30_000);
+		await input.setText(outputFolder);
+		await input.confirm();
+
+		const nextButton = await input.findElement(By.className('monaco-button'));
+		if (nextButton && (await nextButton.getText()) === 'Select') {
+			/**
+			 * when the provided path is not exactly formatted to the OS specificities, there is first a `Select` button and then a `Confirm`
+			 * see also see https://github.com/redhat-developer/vscode-extension-tester/issues/1778
+			 */
+			await input.confirm();
+		}
+	}
 
 	async function getItemExportButton(treeItemLabel: string, action: string): Promise<ViewItemAction | undefined> {
 		let exportButton: ViewItemAction | undefined = undefined;

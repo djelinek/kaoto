@@ -89,7 +89,7 @@ suite('NewCamelProjectCommand', function () {
 
 	setup(function () {
 		routeUri = vscode.Uri.file(path.join(getTestWorkspaceFolder(), 'demo.camel.yaml'));
-		// A folder outside the workspace folder, so the command asks before it uses it.
+		// An empty folder outside the workspace folder. The command asks before it uses it only when it holds files.
 		outputFolder = vscode.Uri.file(fs.mkdtempSync(path.join(os.tmpdir(), 'kaoto-new-project-')));
 		runtimeChoice = RuntimeType.QUARKUS;
 		warningChoice = 'Continue';
@@ -173,7 +173,27 @@ suite('NewCamelProjectCommand', function () {
 		});
 	}
 
+	test('does not ask before exporting into an empty folder', async function () {
+		await new NewCamelProjectCommand().create(routeUri, getTestWorkspaceFolder());
+
+		assert.isEmpty(warnings);
+		assert.lengthOf(exportCalls, 1);
+		assert.deepEqual(openedFolders.map(String), [outputFolder.toString()]);
+	});
+
+	test('asks before exporting into a folder that holds files', async function () {
+		fs.writeFileSync(path.join(outputFolder.fsPath, 'existing.txt'), 'kept until the export');
+
+		await new NewCamelProjectCommand().create(routeUri, getTestWorkspaceFolder());
+
+		assert.lengthOf(warnings, 1);
+		assert.include(warnings[0], outputFolder.fsPath);
+		assert.lengthOf(exportCalls, 1);
+	});
+
 	test('does not export when the warning about the selected folder is cancelled', async function () {
+		const existingFile = path.join(outputFolder.fsPath, 'existing.txt');
+		fs.writeFileSync(existingFile, 'must stay');
 		warningChoice = undefined;
 
 		await new NewCamelProjectCommand().create(routeUri, getTestWorkspaceFolder());
@@ -183,6 +203,7 @@ suite('NewCamelProjectCommand', function () {
 		assert.isEmpty(exportCalls);
 		assert.isEmpty(copies);
 		assert.isEmpty(openedFolders);
+		assert.strictEqual(fs.readFileSync(existingFile, 'utf8'), 'must stay');
 	});
 
 	test('still opens the project when the Kaoto metadata cannot be copied', async function () {

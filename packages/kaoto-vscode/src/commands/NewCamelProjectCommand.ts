@@ -43,10 +43,10 @@ export class NewCamelProjectCommand {
 		}
 
 		// if the chosen output folder is different from the first folder from the current workspace warns the user about potentially deleting files in the selected folder.
-		// executing the command from the same folder does not delete files.
+		// executing the command from the same folder does not delete files, and an empty folder has none to delete.
 		const currentWorkspace = workspace.getWorkspaceFolder(uri);
 		if (currentWorkspace) {
-			if (!arePathsEqual(currentWorkspace.uri.fsPath, outputFolder.fsPath)) {
+			if (!arePathsEqual(currentWorkspace.uri.fsPath, outputFolder.fsPath) && (await this.hasEntries(outputFolder))) {
 				const userChoice = await confirmDestructiveActionInSelectedFolder(outputFolder.fsPath);
 				if (userChoice === undefined) {
 					// project creation canceled
@@ -78,6 +78,18 @@ export class NewCamelProjectCommand {
 
 			// open the newly created project in a new vscode instance
 			await commands.executeCommand('vscode.openFolder', outputFolder, true);
+		}
+	}
+
+	/**
+	 * Whether the folder holds any file or folder, which creating the project there deletes.
+	 * A folder that cannot be read counts as holding some, so the user is still asked.
+	 */
+	private async hasEntries(folder: Uri): Promise<boolean> {
+		try {
+			return (await workspace.fs.readDirectory(folder)).length > 0;
+		} catch {
+			return true;
 		}
 	}
 
