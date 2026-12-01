@@ -93,8 +93,9 @@ Settings that the section does not hold, such as these two, can go there or in y
   [Linux/Wayland troubleshooting](#linuxwayland-troubleshooting). Needs `Xvfb`.
 - `extesterRunner.hiddenWindow` (experimental, VS Code 1.147 or newer): the test window is never shown. VS Code then
   runs in extension test mode: it shows no dialogs, and reloading the window or opening another folder restarts VS Code,
-  which loses unsaved changes and need not reopen the editors that were open. The two window reload tests of the source
-  group fail in this mode, and so can other tests that depend on these. See
+  which loses unsaved changes and need not reopen the editors that were open. The tests that need these skip themselves
+  when `VSBrowser.instance.isHiddenWindow` is true: the two window reload tests of the source group, and the test of the
+  project group that answers the question Export asks before it uses a folder that holds files. See
   [Running With a Hidden Window](https://redhat-developer.github.io/vscode-extension-tester/guides/hidden-window/).
   Do not set `run.hiddenWindow` in `extester.config.json`: `extest` reads it there, so CI would use it too.
 

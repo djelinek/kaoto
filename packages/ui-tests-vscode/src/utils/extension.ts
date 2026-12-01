@@ -31,14 +31,17 @@ export async function openResourcesAndWaitForActivation(
 	// and shows no status bar message to wait for. The open and the pause still run, because they keep
 	// the next click on the Kaoto view apart from the after hook's click that closed it: VS Code ignores
 	// a click on a view container within 300 ms of the previous one.
+	// A hidden window is different: ExTester restarts VS Code for every folder or workspace it opens, even the one
+	// that is already open, so the extension activates again and the wait always runs.
+	const isRestart = VSBrowser.instance.isHiddenWindow;
 	const resource = resolve(path);
-	const alreadyOpen = openedResource === resource;
+	const alreadyOpen = openedResource === resource && !isRestart;
 	// Forget the last folder first: when the open or the activation wait fails, the window may already
 	// show the new one.
 	openedResource = undefined;
 	await VSBrowser.instance.openResources(path, async () => {
 		await VSBrowser.instance.driver.sleep(interval);
-		if (waitForActivation && !alreadyOpen) {
+		if ((waitForActivation || isRestart) && !alreadyOpen) {
 			await waitForExtensionActivation('Kaoto', timeout, interval);
 		}
 	});

@@ -161,6 +161,11 @@ describe('Toggle Source Code', function () {
 	});
 
 	it('saves source changes and restores the same canvas after window reload', async function () {
+		if (VSBrowser.instance.isHiddenWindow) {
+			// A hidden window cannot reload: ExTester restarts VS Code and opens the file again, as text, so what a
+			// reload restores is not there to test.
+			this.skip();
+		}
 		const driver = VSBrowser.instance.driver;
 		const routePath = path.join(temporaryFolder, CAMEL_FILE);
 		const { editor, kaotoEditor, updated } = await editSourceRoute('source-updated');
@@ -182,6 +187,10 @@ describe('Toggle Source Code', function () {
 	});
 
 	it('restores unsaved shared content and both dirty markers after window reload', async function () {
+		if (VSBrowser.instance.isHiddenWindow) {
+			// A hidden window cannot reload: ExTester restarts VS Code, which keeps neither the Kaoto editor nor unsaved changes.
+			this.skip();
+		}
 		const driver = VSBrowser.instance.driver;
 		const { original } = await editSourceRoute('unsaved-shared-route');
 		await VSBrowser.instance.reloadWindow();

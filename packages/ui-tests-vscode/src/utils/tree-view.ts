@@ -14,7 +14,20 @@
  * limitations under the License.
  */
 
-import { ActivityBar, SideBarView, TreeItem, ViewControl, ViewItemAction, ViewPanelAction, ViewSection, WebDriver } from 'vscode-extension-tester';
+import {
+	ActivityBar,
+	By,
+	CustomTreeItem,
+	CustomTreeSection,
+	Key,
+	SideBarView,
+	TreeItem,
+	ViewControl,
+	ViewItemAction,
+	ViewPanelAction,
+	ViewSection,
+	WebDriver,
+} from 'vscode-extension-tester';
 
 export async function getTreeItem(
 	driver: WebDriver,
@@ -25,7 +38,11 @@ export async function getTreeItem(
 	return await driver.wait(
 		async function () {
 			try {
-				return (await section?.findItem(filename)) as TreeItem;
+				const item = (await section?.findItem(filename)) as TreeItem | undefined;
+				if (item === undefined && section instanceof CustomTreeSection) {
+					return await findCustomTreeItemByPagingDown(section, filename);
+				}
+				return item;
 			} catch (error) {
 				return undefined;
 			}
@@ -34,6 +51,44 @@ export async function getTreeItem(
 		`${filename} was not found within ${await section?.getTitle()} view!`,
 		500,
 	);
+}
+
+/**
+ * Find an item of a custom tree view, such as the Kaoto views, that is below the visible part of its section.
+ *
+ * CustomTreeSection.findItem() only looks at the rows that the list renders, and it first scrolls the list to the top,
+ * so it misses an item that does not fit in the section, for example when another section takes most of the side bar.
+ * This pages down through the list instead, until the item renders or the last row shows. A found item is then in the
+ * visible part of the section, so the mouse can hover it to show its actions.
+ *
+ * @param section The custom tree section, which findItem() has just scrolled to the top.
+ * @param label The label of the item.
+ * @returns The item, or undefined when the list has no such row.
+ */
+async function findCustomTreeItemByPagingDown(section: CustomTreeSection, label: string): Promise<TreeItem | undefined> {
+	const list = await section.findElement(By.className('monaco-list'));
+	const quotedLabel = label.includes("'") ? `"${label}"` : `'${label}'`;
+	// the class has to match whole, or the container of all rows (monaco-list-rows) matches too
+	const rowWithLabel = By.xpath(
+		`.//div[contains(concat(' ', normalize-space(@class), ' '), ' monaco-list-row ') and .//span[contains(@class, 'monaco-highlighted-label') and text()=${quotedLabel}]]`,
+	);
+	const lastRow = By.css("[data-last-element='true']");
+	if ((await list.findElements(By.className('monaco-list-row'))).length === 0) {
+		return undefined; // an empty list has no last row to stop at
+	}
+	const maxPages = 100;
+	for (let page = 0; page < maxPages; page++) {
+		const rows = await list.findElements(rowWithLabel);
+		if (rows.length > 0) {
+			return new CustomTreeItem(rows[0], section);
+		}
+		if ((await list.findElements(lastRow)).length > 0) {
+			return undefined;
+		}
+		// the first key press moves the focus to the last row of the page, the next ones scroll a page
+		await list.sendKeys(Key.PAGE_DOWN);
+	}
+	return undefined;
 }
 
 /**
